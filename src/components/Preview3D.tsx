@@ -109,7 +109,7 @@ export function Preview3D({ projectionEditing, projectionFromView, imageCanvas, 
       return;
     }
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#f3f5f7');
+    scene.background = new THREE.Color('#131e2c');
     const camera = new THREE.OrthographicCamera(-100, 100, 100, -100, -1000, 1000);
     camera.position.set(0, 60, 220);
     camera.lookAt(0, 50, 0);
@@ -121,7 +121,7 @@ export function Preview3D({ projectionEditing, projectionFromView, imageCanvas, 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.target.set(0, 45, 0);
-    const grid = new THREE.GridHelper(220, 22, '#9aa4ad', '#d3d8de');
+    const grid = new THREE.GridHelper(220, 22, '#526d89', '#293d53');
     scene.add(grid);
     scene.add(new THREE.AmbientLight('#ffffff', 1.6));
     const light = new THREE.DirectionalLight('#ffffff', 2.5);
@@ -362,9 +362,8 @@ export function Preview3D({ projectionEditing, projectionFromView, imageCanvas, 
       return;
     }
     const geometry = toBufferGeometry(mesh);
-    const useShading = Boolean(customSettings);
-    if (customSettings) geometry.computeVertexNormals();
-    const material = useShading ? new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }) : new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 });
     if (customSettings) attachProjectionOverlay(material, overlayUniforms.current);
     const object = new THREE.Mesh(geometry, material);
     scene.add(object);

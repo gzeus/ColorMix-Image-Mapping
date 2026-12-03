@@ -1,3 +1,4 @@
+import { useId, useState, type KeyboardEvent } from 'react';
 import type { CustomExportSettings } from '../lib/geometry/useCustomExport';
 
 type Props = {
@@ -50,15 +51,38 @@ export function ExportPanel({
   onTriangulateBeforeExportChange,
   onExport,
 }: Props) {
+  const [activeTab, setActiveTab] = useState<'export' | 'advanced'>('export');
+  const tabId = useId();
+  const changeTab = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 'export' : event.key === 'End' ? 'advanced' : activeTab === 'export' ? 'advanced' : 'export';
+    setActiveTab(next);
+    document.getElementById(`${tabId}-${next}-tab`)?.focus();
+  };
   return (
     <section className={`export-bar${customModel ? ' custom-export' : ''}`}>
-      <div>
+      <div className="export-header">
+        <div className="export-tabs" role="tablist" aria-label="Export options">
+          {(['export', 'advanced'] as const).map(tab => <button key={tab} type="button" role="tab"
+            id={`${tabId}-${tab}-tab`} aria-controls={`${tabId}-${tab}-panel`} aria-selected={activeTab === tab}
+            tabIndex={activeTab === tab ? 0 : -1} onKeyDown={changeTab} onClick={() => setActiveTab(tab)}>
+            {tab === 'export' ? 'Export' : 'Advanced'}
+          </button>)}
+        </div>
+        <div className="export-actions">
+          {customModel && <button type="button" disabled={!canExport || isExporting || preparingExport} onClick={onPreviewExport}>Preview export</button>}
+          {preparingExport && <button type="button" onClick={onCancelPreparation}>Cancel preparation</button>}
+          <button type="button" className="primary-button" disabled={!canExport || isExporting || preparingExport} onClick={onExport}>
+            {isExporting ? 'Exporting...' : 'Export 3MF'}
+          </button>
+        </div>
+      </div>
+      <div className="export-summary" id={`${tabId}-export-panel`} role="tabpanel" aria-labelledby={`${tabId}-export-tab`} hidden={activeTab !== 'export'}>
         <strong>{triangleCount.toLocaleString()} triangles{showingExportPreview ? ' · export preview' : ''}</strong>
         {paintLeafCount !== undefined && <p>{paintLeafCount.toLocaleString()} paint regions · original mesh</p>}
-        <p>{status}</p>
-        {validationWarning ? <p className="warning">{validationWarning}</p> : null}
       </div>
-      <div className="export-actions">
+      <div className="export-advanced" id={`${tabId}-advanced-panel`} role="tabpanel" aria-labelledby={`${tabId}-advanced-tab`} hidden={activeTab !== 'advanced'}>
         {customModel && <label className="field"><span>Export content</span><select aria-label="Export content" disabled={editingProjection || isExporting || preparingExport} value={exportTarget} onChange={e => onExportTargetChange(e.target.value as 'current' | 'baked')}>
           <option value="current">Export current preview</option>
           <option value="baked" disabled={!hasBakedTexture}>Export last baked texture</option>
@@ -91,12 +115,11 @@ export function ExportPanel({
         {customModel && <>
           {customSettings.encoding === 'subtriangle' && <span className="helper-copy">Keeps the original geometry and stores detail as editable PrusaSlicer paint. Paint still needs processing memory.</span>}
           <span className="helper-copy">Extra detail resamples the image. Cleanup can remove tiny lettering; preview the export to check it. Larger budgets take more time and memory.</span>
-          <button type="button" disabled={!canExport || isExporting || preparingExport} onClick={onPreviewExport}>Preview export</button>
         </>}
-        {preparingExport && <button type="button" onClick={onCancelPreparation}>Cancel preparation</button>}
-        <button type="button" className="primary-button" disabled={!canExport || isExporting || preparingExport} onClick={onExport}>
-          {isExporting ? 'Exporting...' : 'Export 3MF'}
-        </button>
+      </div>
+      <div className="export-status" role="status">
+        <p>{status}</p>
+        {validationWarning ? <p className="warning">{validationWarning}</p> : null}
       </div>
     </section>
   );
