@@ -7,8 +7,9 @@ import type { ImageMappingSettings, MeshData } from '../lib/geometry/meshTypes';
 
 type Props = {
   projectionEditing: boolean;
+  projectionFromView: boolean;
   imageCanvas: HTMLCanvasElement | null;
-  onBeginProjection: (settings: CustomSettings) => void;
+  onBeginProjection: (settings: CustomSettings, fromView?: boolean) => void;
   onApplyProjection: (settings: CustomSettings) => void;
   onCancelProjection: () => void;
   mesh: MeshData | null;
@@ -79,7 +80,7 @@ function fitCameraToBounds(camera: PreviewCamera, bounds: MeshBounds, aspect: nu
   camera.updateProjectionMatrix();
 }
 
-export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, onApplyProjection, onCancelProjection, mesh, customSettings, imageAspect, mapping, onMappingChange, busy, onBake, onClearBaked, bakedCount, canBake, activeTexture, importedPainting }: Props) {
+export function Preview3D({ projectionEditing, projectionFromView, imageCanvas, onBeginProjection, onApplyProjection, onCancelProjection, mesh, customSettings, imageAspect, mapping, onMappingChange, busy, onBake, onClearBaked, bakedCount, canBake, activeTexture, importedPainting }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<PreviewCamera | null>(null);
@@ -94,11 +95,9 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
   const projectionPendingRef = useRef(false);
   const guideRef = useRef<THREE.Line | null>(null);
   const projectionFrameCache = useRef<{ mesh: MeshData; key: string; frame: ReturnType<typeof projectionFrame> } | null>(null);
-  const previewStateRef = useRef({ mesh, customSettings, mapping, projectionEditing, imageAspect });
-  previewStateRef.current = { mesh, customSettings, mapping, projectionEditing, imageAspect };
-  const [shaded, setShaded] = useState(false);
+  const previewStateRef = useRef({ mesh, customSettings, mapping, projectionEditing, projectionFromView, imageAspect });
+  previewStateRef.current = { mesh, customSettings, mapping, projectionEditing, projectionFromView, imageAspect };
   const [moveImage, setMoveImage] = useState(false);
-  const [showFrame, setShowFrame] = useState(true);
   const fitKeyRef = useRef('');
   const dragStateRef = useRef<{ start: THREE.Vector3; mapping: ImageMappingSettings; last: ImageMappingSettings } | null>(null);
   const interactionRef = useRef({ mesh, customSettings, mapping, onMappingChange, moveImage, busy });
@@ -193,8 +192,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
         offsetU: Math.max(-1, Math.min(1, drag.mapping.offsetU - (x * Math.cos(angle) + y * Math.sin(angle)) / width * (drag.mapping.mirrorX ? -1 : 1))),
         offsetV: Math.max(-1, Math.min(1, drag.mapping.offsetV + (-x * Math.sin(angle) + y * Math.cos(angle)) / height * (drag.mapping.flipY ? -1 : 1))),
       };
-      // Both the GPU overlay and frame move immediately. In placement mode the
-      // release only updates draft settings; the worker waits for Apply.
+      // Move the draft guide; color calculations wait for Apply.
       overlayUniforms.current.imageProjectionOffset.value.set(drag.last.offsetU, drag.last.offsetV);
       const guide = guideRef.current;
       if (guide) guide.position.copy(delta);
@@ -258,7 +256,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
 
   const previewSettings = (settings: CustomSettings): CustomSettings => {
     const camera = cameraRef.current;
-    if (!previewStateRef.current.projectionEditing || !camera) return settings;
+    if (!previewStateRef.current.projectionEditing || !previewStateRef.current.projectionFromView || !camera) return settings;
     return { ...settings,
       direction: camera.getWorldDirection(new THREE.Vector3()).negate().toArray(),
       up: new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray(),
@@ -275,12 +273,13 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
   };
 
   refreshProjectionRef.current = () => {
-    const { mesh, customSettings, mapping, projectionEditing, imageAspect } = previewStateRef.current;
+    const { mesh, customSettings, mapping, projectionEditing, projectionFromView, imageAspect } = previewStateRef.current;
     if (!mesh || !customSettings || !imageAspect) return;
     const settings = previewSettings(customSettings);
     const frame = frameFor(mesh, settings);
     const uniforms = overlayUniforms.current;
-    uniforms.imageProjectionEnabled.value = projectionEditing;
+    uniforms.imageProjectionEnabled.value = projectionEditing && (projectionFromView || moveImage) && Boolean(imageCanvas);
+    uniforms.imageProjectionOpacity.value = moveImage ? 0.5 : 0.7;
     uniforms.imageProjectionCenter.value.copy(frame.center);
     uniforms.imageProjectionRight.value.copy(frame.right);
     uniforms.imageProjectionUp.value.copy(frame.up);
@@ -331,13 +330,13 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
   }, [imageCanvas]);
 
   useEffect(() => {
-    overlayUniforms.current.imageProjectionEnabled.value = projectionEditing && Boolean(imageCanvas);
+    overlayUniforms.current.imageProjectionEnabled.value = projectionEditing && (projectionFromView || moveImage) && Boolean(imageCanvas);
     refreshProjectionRef.current();
-  }, [mesh, customSettings, mapping, projectionEditing, imageAspect, imageCanvas]);
+  }, [mesh, customSettings, mapping, projectionEditing, projectionFromView, moveImage, imageAspect, imageCanvas]);
 
   useEffect(() => {
     const scene = sceneRef.current;
-    if (!scene || !mesh || !customSettings || customSettings.projection !== 'planar' || !showFrame || !imageAspect || !(activeTexture || projectionEditing)) return;
+    if (!scene || !mesh || !customSettings || customSettings.projection !== 'planar' || !imageAspect) return;
     const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(15), 3));
     const material = new THREE.LineBasicMaterial({ color: '#e77817', depthTest: false, transparent: true, opacity: 0.9 });
     const guide = new THREE.Line(geometry, material);
@@ -345,7 +344,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
     scene.add(guide); guideRef.current = guide;
     refreshProjectionRef.current();
     return () => { guideRef.current = null; scene.remove(guide); geometry.dispose(); material.dispose(); };
-  }, [mesh, Boolean(customSettings), customSettings?.projection, showFrame, Boolean(imageAspect), activeTexture, projectionEditing]);
+  }, [mesh, Boolean(customSettings), customSettings?.projection, Boolean(imageAspect), activeTexture, projectionEditing]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -363,7 +362,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
       return;
     }
     const geometry = toBufferGeometry(mesh);
-    const useShading = Boolean(customSettings) && (shaded || !imageAspect);
+    const useShading = Boolean(customSettings);
     if (customSettings) geometry.computeVertexNormals();
     const material = useShading ? new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }) : new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     if (customSettings) attachProjectionOverlay(material, overlayUniforms.current);
@@ -384,7 +383,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
       fitCameraToBounds(camera, bounds, Math.max(1, hostBounds.width) / Math.max(1, hostBounds.height));
       setView([bounds.center.x, bounds.center.y, bounds.center.z + viewDistance()], bounds.center);
     }
-  }, [mesh, shaded, Boolean(customSettings), Boolean(imageAspect)]);
+  }, [mesh, Boolean(customSettings)]);
 
   const setView = (position: [number, number, number], target = boundsRef.current?.center ?? new THREE.Vector3(0, 50, 0)) => {
     cameraRef.current?.position.set(...position);
@@ -458,7 +457,7 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
           setMoveImage(false);
           const center = target();
           setView([center.x + viewDistance() * 0.7, center.y + viewDistance() * 0.5, center.z + viewDistance() * 0.7], center);
-        }}>Reset</button>
+        }}>Reset view</button>
       </div>
       {customSettings && mesh && <div className="projection-toolbar">
         {customSettings.projection === 'planar' && <>
@@ -468,10 +467,9 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
             const direction = camera.getWorldDirection(new THREE.Vector3()).negate();
             const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
             const settings = { ...customSettings, direction: direction.toArray(), up: up.toArray() };
-            if (projectionEditing) onApplyProjection(settings); else onBeginProjection(settings);
+            if (projectionEditing) onApplyProjection(projectionFromView ? settings : customSettings); else onBeginProjection(settings);
             setMoveImage(false);
           }}>{projectionEditing ? 'Apply' : 'Project from view'}</button>
-          {projectionEditing && <button type="button" onClick={() => { setMoveImage(false); onCancelProjection(); }}>Cancel placement</button>}
           <button type="button" disabled={!imageAspect || busy} className={moveImage ? 'active' : ''} aria-pressed={moveImage} onClick={() => {
             if (!moveImage && !projectionEditing) {
               const bounds = boundsRef.current;
@@ -482,19 +480,20 @@ export function Preview3D({ projectionEditing, imageCanvas, onBeginProjection, o
                 setView(position.toArray(), bounds.center);
               }
             }
+            if (!projectionEditing) onBeginProjection(customSettings, false);
             setMoveImage(!moveImage);
-          }}>{moveImage ? 'Done moving' : 'Move image'}</button>
-          <label className="check-row"><input type="checkbox" checked={showFrame} onChange={e => setShowFrame(e.target.checked)} /> Image frame</label>
+          }}>{moveImage ? 'Stop moving' : 'Move image'}</button>
         </>}
         {imageAspect && <label className="check-row">Image size <input aria-label="Preview image size" disabled={busy} type="range" min="0.25" max="3" step="0.01" value={mapping.scale} onChange={e => onMappingChange({ ...mapping, scale: Number(e.target.value) })} /></label>}
+        {projectionEditing && customSettings.projection !== 'planar' && <button type="button" className="primary-button" disabled={busy} onClick={() => onApplyProjection(customSettings)}>Apply</button>}
+        {projectionEditing && <button type="button" onClick={() => { setMoveImage(false); onCancelProjection(); }}>Reset</button>}
         <button type="button" disabled={projectionEditing || busy || !canBake} onClick={onBake}>Bake current texture</button>
         {importedPainting && <span>Imported MMU painting</span>}
         {bakedCount > 0 && <>
           <span>{bakedCount} baked {bakedCount === 1 ? 'texture' : 'textures'}</span>
         </>}
         {(bakedCount > 0 || importedPainting) && <button type="button" disabled={projectionEditing || busy} onClick={onClearBaked}>{importedPainting ? 'Clear all painting' : 'Clear baked textures'}</button>}
-        <label className="check-row"><input type="checkbox" disabled={projectionEditing} checked={shaded} onChange={e => setShaded(e.target.checked)} /> Shape shading</label>
-        <span className="helper-copy">{busy ? 'Updating preview...' : projectionEditing ? 'Placement mode: orbit, drag, or resize the image. Image overlay is 30% transparent. Click Apply to calculate colors.' : !activeTexture && bakedCount ? 'Texture baked. Project this image from another view, adjust placement, or choose a new image.' : moveImage ? 'Drag to move the image; release to update colors.' : customSettings.projection === 'cylindrical' ? 'Wrap around Y: adjust scale and offsets in Image.' : 'Orbit to a side, then project. Placement stays fixed as you orbit.'}</span>
+        <span className="helper-copy">{busy ? 'Updating preview...' : projectionEditing ? projectionFromView ? 'Placement mode: orbit, drag, or resize the image. Click Apply to calculate colors or Reset to discard changes.' : 'Adjust the image frame. Click Apply to update colors or Reset to discard changes.' : !activeTexture && bakedCount ? 'Texture baked. Project this image from another view, adjust placement, or choose a new image.' : moveImage ? 'Drag the image frame, then click Apply or Reset.' : customSettings.projection === 'cylindrical' ? 'Wrap around Y: adjust scale and offsets in Image.' : 'Orbit to a side, then project. Placement stays fixed as you orbit.'}</span>
       </div>}
       <div className={`viewport${moveImage ? ' moving-image' : ''}`} ref={hostRef} />
       {busy && <div className="preview-progress" role="status">Preparing preview...</div>}

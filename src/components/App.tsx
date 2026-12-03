@@ -114,6 +114,7 @@ function safeFileNamePart(value: string): string {
 
 export default function App() {
   const [projectionEditing, setProjectionEditing] = useState(false);
+  const [projectionFromView, setProjectionFromView] = useState(false);
   const placementSnapshot = useRef<EditableSnapshot | null>(null);
   const skipProjectionRebuild = useRef(false);
   const skipProjectionQuantization = useRef(false);
@@ -202,8 +203,9 @@ export default function App() {
     }
   }, [snapshotEditableState, projectionEditing]);
 
-  const beginProjection = (settings: CustomSettings) => {
+  const beginProjection = (settings: CustomSettings, fromView = true) => {
     placementSnapshot.current = snapshotEditableState();
+    setProjectionFromView(fromView);
     setProjectionEditing(true);
     setCustomSettings(settings);
     setActiveTexture(true);
@@ -330,10 +332,16 @@ export default function App() {
   }, [pushUndo, customExportSettings]);
 
   const commitMapping = useCallback((next: ImageMappingSettings) => {
-    pushUndo();
+    if (modelSource === 'custom' && !projectionEditing) {
+      placementSnapshot.current = snapshotEditableState();
+      setProjectionFromView(false);
+      setProjectionEditing(true);
+    } else {
+      pushUndo();
+    }
     setMapping(next);
     setActiveTexture(true);
-  }, [pushUndo]);
+  }, [pushUndo, modelSource, projectionEditing, snapshotEditableState]);
 
   const commitShape = useCallback((next: ShapeSettings) => {
     pushUndo();
@@ -696,7 +704,8 @@ export default function App() {
             </button>
           </div>
         </header>
-        <ImageControls surfaceAspect={customSurfaceAspect} mapping={mapping} mappedPreviewUrl={mappedPreviewUrl} onImageChange={loadImage} onMappingChange={commitMapping} />
+        <ImageControls surfaceAspect={customSurfaceAspect} mapping={mapping} mappedPreviewUrl={mappedPreviewUrl} onImageChange={loadImage} onMappingChange={commitMapping}
+          editing={projectionEditing && !projectionFromView} busy={imageLoading || isBuilding || modelLoading || preparingExport || isExporting} onApply={() => applyProjection(customSettings)} onReset={cancelProjection} />
         <ShapeControls sourceLocked={projectionEditing} source={modelSource} onSourceChange={changeModelSource}
           customControls={<CustomModelControls placementEditing={projectionEditing} model={customModel} settings={customSettings} loading={modelLoading} error={modelError} onLoad={loadModel} onChange={commitCustomSettings} />}
           settings={shape} imageAspectRatio={imageAspectRatio} onChange={commitShape} />
@@ -733,7 +742,7 @@ export default function App() {
         {modelSource === 'simple' && <ReliefControls settings={relief} onChange={commitRelief} />}
       </aside>
       <section className="work-area">
-        <Preview3D projectionEditing={projectionEditing} imageCanvas={processedCanvas} onBeginProjection={beginProjection} onApplyProjection={applyProjection} onCancelProjection={cancelProjection} mesh={mesh} customSettings={modelSource === 'custom' ? customSettings : undefined}
+        <Preview3D projectionEditing={projectionEditing} projectionFromView={projectionFromView} imageCanvas={processedCanvas} onBeginProjection={beginProjection} onApplyProjection={applyProjection} onCancelProjection={cancelProjection} mesh={mesh} customSettings={modelSource === 'custom' ? customSettings : undefined}
           imageAspect={imageAspectRatio} mapping={mapping} onBake={handleBake} onClearBaked={clearBakedTextures} bakedCount={bakedLayers.length} importedPainting={importedPainting} canBake={Boolean(!projectionEditing && processedCanvas && activeTexture && !(showingExportPreview && exportTarget === 'baked'))} activeTexture={activeTexture && !(showingExportPreview && exportTarget === 'baked')} onMappingChange={commitMapping} busy={imageLoading || isBuilding || modelLoading || preparingExport || isExporting} />
         <ExportPanel editingProjection={projectionEditing}
           exportTarget={exportTarget} onExportTargetChange={setExportTarget} hasBakedTexture={bakedLayers.length > 0 || importedPainting} importedPainting={importedPainting}

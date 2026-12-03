@@ -2,6 +2,10 @@ import type { ChangeEvent } from 'react';
 import type { ImageMappingSettings } from '../lib/geometry/meshTypes';
 
 type Props = {
+  editing: boolean;
+  busy: boolean;
+  onApply: () => void;
+  onReset: () => void;
   surfaceAspect?: number;
   mapping: ImageMappingSettings;
   mappedPreviewUrl: string | null;
@@ -9,7 +13,7 @@ type Props = {
   onMappingChange: (settings: ImageMappingSettings) => void;
 };
 
-export function ImageControls({ surfaceAspect, mapping, mappedPreviewUrl, onImageChange, onMappingChange }: Props) {
+export function ImageControls({ editing, busy, onApply, onReset, surfaceAspect, mapping, mappedPreviewUrl, onImageChange, onMappingChange }: Props) {
   const patch = (partial: Partial<ImageMappingSettings>) => onMappingChange({ ...mapping, ...partial });
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -58,6 +62,10 @@ export function ImageControls({ surfaceAspect, mapping, mappedPreviewUrl, onImag
       <label className="check-row"><input type="checkbox" checked={mapping.flipY} onChange={(event) => patch({ flipY: event.target.checked })} /> Flip vertically</label>
       <label className="check-row"><input type="checkbox" checked={mapping.repeatX} onChange={(event) => patch({ repeatX: event.target.checked })} /> Repeat horizontally</label>
       <label className="check-row"><input type="checkbox" checked={mapping.repeatY} onChange={(event) => patch({ repeatY: event.target.checked })} /> Repeat vertically</label>
+      {editing && <div className="preset-row">
+        <button type="button" className="primary-button" disabled={busy} onClick={onApply}>Apply</button>
+        <button type="button" onClick={onReset}>Reset</button>
+      </div>}
     </section>
   );
 }

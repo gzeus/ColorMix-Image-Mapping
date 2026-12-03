@@ -156,7 +156,8 @@ try {
   await send('Input.dispatchMouseEvent', { type:'mouseReleased', x:bounds.x+50, y:bounds.y+20, button:'left', clickCount:1 });
   await waitFor('!document.querySelector(".preview-progress")');
   assert(await evaluate(`Array.from(document.querySelectorAll('.slider-row')).find(r=>r.innerText.includes('Offset X')).querySelector('output').textContent !== '0.00'`), 'Direct dragging updates image offset');
-  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Done moving').click()`);
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Apply').click()`);
+  await waitFor('!document.querySelector(".preview-progress")');
   await mkdir('node_modules/.tmp', {recursive:true});
   const screenshot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('node_modules/.tmp/custom-model-preview.png', Buffer.from(screenshot.data,'base64'));
