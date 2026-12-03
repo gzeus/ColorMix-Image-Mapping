@@ -4,6 +4,7 @@ import * as THREE from 'three';
 export function projectionUniforms() {
   return {
     imageProjectionEnabled: { value: false },
+    imageProjectionOpacity: { value: 0.7 },
     imageProjectionTexture: { value: null as THREE.Texture | null },
     imageProjectionCenter: { value: new THREE.Vector3() },
     imageProjectionRight: { value: new THREE.Vector3(1, 0, 0) },
@@ -35,6 +36,7 @@ imageProjectionNormal = mat3(modelMatrix) * normal;`);
 varying vec3 imageProjectionPosition;
 varying vec3 imageProjectionNormal;
 uniform bool imageProjectionEnabled;
+uniform float imageProjectionOpacity;
 uniform sampler2D imageProjectionTexture;
 uniform vec3 imageProjectionCenter;
 uniform vec3 imageProjectionRight;
@@ -69,7 +71,7 @@ if (imageProjectionEnabled && (!imageProjectionVisibleOnly || abs(dot(normalize(
   if (imageProjectionRepeat.y > 0.5) uv.y = fract(uv.y);
   if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
     vec4 imageColor = texture2D(imageProjectionTexture, uv);
-    diffuseColor.rgb = mix(diffuseColor.rgb, imageColor.rgb, imageColor.a * 0.7);
+    diffuseColor.rgb = mix(diffuseColor.rgb, imageColor.rgb, imageColor.a * imageProjectionOpacity);
   }
 }`);
   };
