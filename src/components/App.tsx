@@ -12,7 +12,8 @@ import { ReliefControls } from './ReliefControls';
 import { ShapeControls } from './ShapeControls';
 import { buildColorMixPalette, defaultColorMixFilaments } from '../lib/colorMix';
 import { makePaletteColor, type PaletteColor } from '../lib/colorUtils';
-import { export3mf } from '../lib/export/export3mf';
+import { create3mfBlob, export3mf } from '../lib/export/export3mf';
+import { canOpenPrusaSlicer, openPrusaDestination, uploadPrusa3mf, type PrusaTarget } from '../lib/export/prusaImport';
 import { cleanupSmallColorIslands } from '../lib/geometry/cleanupColorIslands';
 import { generateCylinder } from '../lib/geometry/generateCylinder';
 import { generateArc, generatePlane } from '../lib/geometry/generatePanel';
@@ -155,6 +156,10 @@ export default function App() {
   const [meshValidation, setMeshValidation] = useState<MeshValidationResult | null>(null);
   const [status, setStatus] = useState('Ready for an image.');
   const [isExporting, setIsExporting] = useState(false);
+  const [prusaUpload, setPrusaUpload] = useState<{ target: PrusaTarget; progress: number | null } | null>(null);
+  const [prusaHandoff, setPrusaHandoff] = useState<{ target: PrusaTarget; url: string } | null>(null);
+  const prusaController = useRef<AbortController | null>(null);
+  useEffect(() => () => prusaController.current?.abort(), []);
   const [cleanupColorIslands, setCleanupColorIslands] = useState(true);
   const [colorIslandMaxTriangles, setColorIslandMaxTriangles] = useState(8);
   const [triangulateBeforeExport, setTriangulateBeforeExport] = useState(true);
@@ -168,6 +173,7 @@ export default function App() {
   const effectiveInsideMaterialIndex = Math.max(0, Math.min(Math.max(0, insideMaterialLimit - 1), insideMaterialIndex));
   const padColor = effectivePalette[effectiveInsideMaterialIndex] ?? fallbackPalette[0];
   const exportKey = useMemo(() => ({}), [bakedLayers, activeTexture, customModel, customSettings, mapping, processedCanvas, effectivePalette, effectiveInsideMaterialIndex, customExportSettings, triangulateBeforeExport, cleanupColorIslands, modelSource, exportTarget]);
+  useEffect(() => setPrusaHandoff(null), [exportKey]);
   const latestExportKey = useRef(exportKey);
   latestExportKey.current = exportKey;
   const customSurfaceAspect = useMemo(() => {
@@ -616,8 +622,13 @@ export default function App() {
     } catch (error) { setStatus(error instanceof Error ? error.message : 'Export preview failed.'); }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (destination: 'download' | PrusaTarget = 'download') => {
     if (projectionEditing || imageLoading || isBuilding || modelLoading || isExporting || preparingExport) return;
+    if (destination === 'prusaslicer' && !canOpenPrusaSlicer()) return;
+    const controller = destination === 'download' ? null : new AbortController();
+    prusaController.current = controller;
+    setPrusaHandoff(null);
+    if (destination !== 'download') setPrusaUpload({ target: destination, progress: null });
     setIsExporting(true);
     try {
       const customResult = modelSource === 'custom' ? await prepareExportModel(exportTarget) : null;
@@ -628,6 +639,27 @@ export default function App() {
       const namedExportMesh: MeshData = { ...(cleanupResult?.mesh ?? exportMesh), name: exportName };
       const exportValidation = customResult?.validation ?? validateMeshManifold(namedExportMesh);
       setStatus('Writing 3MF...');
+      if (destination !== 'download' && controller) {
+        const blob = await create3mfBlob(namedExportMesh);
+        controller.signal.throwIfAborted();
+        setPrusaUpload({ target: destination, progress: 0 });
+        setStatus('Uploading 3MF to Prusa...');
+        const result = await uploadPrusa3mf(blob, `${exportName}.3MF`, {
+          signal: controller.signal,
+          onProgress: progress => setPrusaUpload({ target: destination, progress }),
+          sourceUrl: `${window.location.origin}${window.location.pathname}`,
+        });
+        controller.signal.throwIfAborted();
+        const url = destination === 'easyprint' ? result.easyprint_url : result.prusaslicer_url;
+        setPrusaHandoff({ target: destination, url });
+        const opened = openPrusaDestination(destination, url);
+        const validationStatus = exportValidation.boundaryEdges || exportValidation.nonManifoldEdges
+          ? ` Model validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.` : '';
+        setStatus((destination === 'easyprint'
+          ? opened ? '3MF sent to EasyPrint in a new tab.' : 'Upload complete. Use the link below to open EasyPrint; your browser blocked the new tab.'
+          : '3MF uploaded. Accept your browser’s prompt to open PrusaSlicer. If nothing opens, check that PrusaSlicer is installed.') + validationStatus);
+        return;
+      }
       await export3mf(namedExportMesh, `${exportName}.3MF`);
       const cleanupStatus = customResult ? ` ${exportDetailStatus(customResult)}` : cleanupResult && cleanupResult.replacedTriangleCount > 0
         ? ` Cleaned ${cleanupResult.replacedIslandCount} color islands (${cleanupResult.replacedTriangleCount} triangles).`
@@ -636,8 +668,17 @@ export default function App() {
         ? `Exported 3MF, but validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.`
         : 'Exported 3MF with face material colors and Prusa metadata.') + cleanupStatus);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : '3MF export failed.');
-    } finally { setIsExporting(false); }
+      setStatus(controller?.signal.aborted ? 'Prusa handoff cancelled.' : error instanceof Error ? error.message : '3MF export failed.');
+    } finally {
+      prusaController.current = null;
+      setPrusaUpload(null);
+      setIsExporting(false);
+    }
+  };
+
+  const cancelPrusaUpload = () => {
+    prusaController.current?.abort();
+    cancelExportPreparation();
   };
 
   const handleResetSettings = useCallback(() => {
@@ -699,7 +740,7 @@ export default function App() {
             <button type="button" onClick={handleResetSettings} disabled={projectionEditing}>
               Reset settings
             </button>
-            <button type="button" className="primary-button" onClick={handleExport} disabled={projectionEditing || imageLoading || isExporting || preparingExport || isBuilding || modelLoading || (modelSource === 'custom' ? !mesh : (!mesh && !processedCanvas))}>
+            <button type="button" className="primary-button" onClick={() => handleExport()} disabled={projectionEditing || imageLoading || isExporting || preparingExport || isBuilding || modelLoading || (modelSource === 'custom' ? !mesh : (!mesh && !processedCanvas))}>
               {isExporting ? 'Exporting...' : 'Export 3MF'}
             </button>
           </div>
@@ -774,7 +815,12 @@ export default function App() {
             pushUndo();
             setTriangulateBeforeExport(enabled);
           }}
-          onExport={handleExport}
+          onExport={() => handleExport()}
+          onOpenPrusa={handleExport}
+          showPrusaSlicer={canOpenPrusaSlicer()}
+          prusaUpload={prusaUpload}
+          prusaHandoff={prusaHandoff}
+          onCancelPrusaUpload={cancelPrusaUpload}
         />
       </section>
     </main>

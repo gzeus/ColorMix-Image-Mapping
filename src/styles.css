@@ -414,14 +414,15 @@ header h1 {
 
 .export-bar {
   display: grid;
-  gap: 14px;
-  padding: 16px 20px;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  align-items: start;
+  gap: 24px;
+  padding: 20px;
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
 
-.export-header,
-.export-actions {
+.export-header {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -429,7 +430,38 @@ header h1 {
 }
 
 .export-header { justify-content: space-between; }
-.export-actions { justify-content: flex-end; }
+.export-content { display: grid; gap: 12px; min-width: 0; }
+.export-actions { display: grid; gap: 10px; padding-left: 20px; border-left: 1px solid var(--border); }
+.export-actions > button { width: 100%; min-height: 42px; }
+.export-status { line-height: 1.5; overflow-wrap: anywhere; }
+.export-note { border-top: 1px solid var(--border); padding-top: 12px; }
+.export-actions .slicer-brand-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #dadce0;
+  border-radius: 8px;
+  background: #fff;
+  color: #1a1a1a;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+.slicer-brand-button img { display: block; flex-shrink: 0; }
+.easyprint-logo { height: 22px; width: auto; }
+.prusaslicer-logo { width: 24px; height: 24px; }
+.prusaslicer-button strong { color: #ed6b21; font-weight: 700; }
+.export-actions .slicer-brand-button:hover:not(:disabled) { background: #f7f7f9; border-color: #c5c9d0; box-shadow: 0 2px 6px #00000020; }
+.easyprint-button:focus-visible { outline-color: #fd5000; }
+.prusaslicer-button:focus-visible { outline-color: #ed6b21; }
+.prusa-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.prusa-upload label { display: grid; gap: 8px; flex: 1; min-width: 180px; font-size: 13px; }
+.prusa-upload progress { width: 100%; accent-color: var(--action); }
+.prusa-handoff { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.prusa-handoff a { color: var(--accent); text-underline-offset: 3px; }
 .export-tabs {
   display: flex;
   gap: 4px;
@@ -527,5 +559,13 @@ input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; }
   .export-header { align-items: stretch; }
   .export-actions { flex: 1; }
   .export-advanced { max-height: 45vh; grid-template-columns: 1fr; }
+}
+@media (min-width: 901px) and (max-width: 1200px), (max-width: 600px) {
+  .export-bar { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
+  .export-actions { padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (min-width: 901px) {
+  .export-bar { max-height: 52vh; overflow-y: auto; }
+  .preview-panel { min-height: min(360px, 45vh); }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }

@@ -258,7 +258,7 @@ function createThumbnailBlob(model: MeshData): Promise<Blob> {
   });
 }
 
-export async function export3mf(mesh: MeshData, fileName: string): Promise<void> {
+export async function create3mfBlob(mesh: MeshData): Promise<Blob> {
   const repairedMesh = repairMeshForExport(mesh);
   const thumbnailBlob = await createThumbnailBlob(repairedMesh);
   const zip = new JSZip();
@@ -268,7 +268,12 @@ export async function export3mf(mesh: MeshData, fileName: string): Promise<void>
   zip.file(THUMBNAIL_PATH, thumbnailBlob);
   zip.file('Metadata/Prusa_Slicer_full_spectrum.json', prusaFullSpectrumJson(repairedMesh));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-  const url = URL.createObjectURL(new Blob([blob], { type: 'model/3mf' }));
+  return new Blob([blob], { type: 'model/3mf' });
+}
+
+export async function export3mf(mesh: MeshData, fileName: string): Promise<void> {
+  const blob = await create3mfBlob(mesh);
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName.toLowerCase().endsWith('.3mf') ? fileName : `${fileName}.3MF`;

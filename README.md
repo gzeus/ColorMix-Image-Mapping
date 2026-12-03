@@ -22,6 +22,17 @@ npm run dev
 - Optionally displace the outside wall by image brightness.
 - Preview the result in 3D with orbit controls and view presets.
 - Export a 3MF archive with `/3D/3dmodel.model`, `[Content_Types].xml`, `_rels/.rels`, material colors, and PrusaSlicer-oriented metadata.
+- Open the same 3MF in EasyPrint or desktop PrusaSlicer, with upload progress and cancellation.
+
+## Open in EasyPrint or PrusaSlicer
+
+The export panel offers **Export 3MF**, **Open in EasyPrint**, and, on desktop systems, **Open in PrusaSlicer**. All three use the same export detail, cleanup, selected current/baked result, native painting, and ColorMix metadata. The slicer actions upload the generated 3MF directly to Prusa's anonymous import service; no application backend or API key is required. **Export 3MF** remains a local download and sends no file to Prusa.
+
+EasyPrint opens in a new tab, keeping this app open. If the browser blocks it, use **Continue to EasyPrint** after the upload. EasyPrint may ask the user to sign in. The desktop action invokes `prusaslicer://` and requires an installed PrusaSlicer with its URL handler registered; accept the browser's prompt to launch it. This action is hidden on Android and iOS, including iPads reporting a desktop user agent.
+
+Uploads have a 100 MB limit. **Cancel handoff** aborts an active upload or export preparation; if packaging is already running, its result is discarded before uploading. The returned handoff links work for 30 minutes. Errors leave the current project open so the user can retry or download locally. The source name is **ColorMix Image Mapper**; HTTPS deployments also send the app URL without query parameters or fragments as attribution. A clickable return link in EasyPrint requires Prusa to allow-list the app's URL prefix.
+
+The upload preserves the archive's painting and filament metadata. Interpretation of those features depends on the destination slicer's support; verify the filament assignments and painting there before printing. See the [Prusa import documentation](https://slicer.printables.com/developers/import).
 
 ## Image Mapping
 
