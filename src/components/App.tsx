@@ -13,6 +13,7 @@ import { ShapeControls } from './ShapeControls';
 import { buildColorMixPalette, defaultColorMixFilaments } from '../lib/colorMix';
 import { makePaletteColor, type PaletteColor } from '../lib/colorUtils';
 import { create3mfBlob, export3mf } from '../lib/export/export3mf';
+import { bundledProjectTemplates, readProjectTemplate, type ProjectTemplate } from '../lib/export/prusaProjectTemplate';
 import { canOpenPrusaSlicer, openPrusaDestination, uploadPrusa3mf, type PrusaTarget } from '../lib/export/prusaImport';
 import { cleanupSmallColorIslands } from '../lib/geometry/cleanupColorIslands';
 import { generateCylinder } from '../lib/geometry/generateCylinder';
@@ -156,6 +157,24 @@ export default function App() {
   const [meshValidation, setMeshValidation] = useState<MeshValidationResult | null>(null);
   const [status, setStatus] = useState('Ready for an image.');
   const [isExporting, setIsExporting] = useState(false);
+  const [projectExport, setProjectExport] = useState(false);
+  const [projectTemplateId, setProjectTemplateId] = useState('xl5');
+  const [customProjectTemplate, setCustomProjectTemplate] = useState<ProjectTemplate | null>(null);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const templateSequence = useRef(0);
+  const selectedProjectTemplate = projectTemplateId === 'custom' ? customProjectTemplate
+    : bundledProjectTemplates[projectTemplateId as keyof typeof bundledProjectTemplates];
+  const loadProjectTemplate = async (file: File) => {
+    const sequence = ++templateSequence.current;
+    setTemplateLoading(true); setTemplateError(null); setCustomProjectTemplate(null);
+    try {
+      const template = await readProjectTemplate(file);
+      if (sequence === templateSequence.current) { setCustomProjectTemplate(template); setProjectTemplateId('custom'); }
+    } catch (error) {
+      if (sequence === templateSequence.current) setTemplateError(error instanceof Error ? error.message : 'Project template could not be loaded.');
+    } finally { if (sequence === templateSequence.current) setTemplateLoading(false); }
+  };
   const [prusaUpload, setPrusaUpload] = useState<{ target: PrusaTarget; progress: number | null } | null>(null);
   const [prusaHandoff, setPrusaHandoff] = useState<{ target: PrusaTarget; url: string } | null>(null);
   const prusaController = useRef<AbortController | null>(null);
@@ -173,7 +192,7 @@ export default function App() {
   const effectiveInsideMaterialIndex = Math.max(0, Math.min(Math.max(0, insideMaterialLimit - 1), insideMaterialIndex));
   const padColor = effectivePalette[effectiveInsideMaterialIndex] ?? fallbackPalette[0];
   const exportKey = useMemo(() => ({}), [bakedLayers, activeTexture, customModel, customSettings, mapping, processedCanvas, effectivePalette, effectiveInsideMaterialIndex, customExportSettings, triangulateBeforeExport, cleanupColorIslands, modelSource, exportTarget]);
-  useEffect(() => setPrusaHandoff(null), [exportKey]);
+  useEffect(() => setPrusaHandoff(null), [exportKey, projectExport, selectedProjectTemplate]);
   const latestExportKey = useRef(exportKey);
   latestExportKey.current = exportKey;
   const customSurfaceAspect = useMemo(() => {
@@ -625,6 +644,10 @@ export default function App() {
   const handleExport = async (destination: 'download' | PrusaTarget = 'download') => {
     if (projectionEditing || imageLoading || isBuilding || modelLoading || isExporting || preparingExport) return;
     if (destination === 'prusaslicer' && !canOpenPrusaSlicer()) return;
+    if (projectExport && (templateLoading || !selectedProjectTemplate)) {
+      setStatus('Choose a printer template or upload a PrusaSlicer project before exporting.'); return;
+    }
+    const exportOptions = projectExport && selectedProjectTemplate ? { template: selectedProjectTemplate } : {};
     const controller = destination === 'download' ? null : new AbortController();
     prusaController.current = controller;
     setPrusaHandoff(null);
@@ -640,7 +663,7 @@ export default function App() {
       const exportValidation = customResult?.validation ?? validateMeshManifold(namedExportMesh);
       setStatus('Writing 3MF...');
       if (destination !== 'download' && controller) {
-        const blob = await create3mfBlob(namedExportMesh);
+        const blob = await create3mfBlob(namedExportMesh, exportOptions);
         controller.signal.throwIfAborted();
         setPrusaUpload({ target: destination, progress: 0 });
         setStatus('Uploading 3MF to Prusa...');
@@ -655,18 +678,20 @@ export default function App() {
         const opened = openPrusaDestination(destination, url);
         const validationStatus = exportValidation.boundaryEdges || exportValidation.nonManifoldEdges
           ? ` Model validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.` : '';
+        const compatibilityStatus = projectExport ? ` Project template: ${selectedProjectTemplate?.name}.` : ' Printer-neutral export; for PS3 ColorMix, choose a project template under Advanced.';
         setStatus((destination === 'easyprint'
           ? opened ? '3MF sent to EasyPrint in a new tab.' : 'Upload complete. Use the link below to open EasyPrint; your browser blocked the new tab.'
-          : '3MF uploaded. Accept your browser’s prompt to open PrusaSlicer. If nothing opens, check that PrusaSlicer is installed.') + validationStatus);
+          : '3MF uploaded. Accept your browser’s prompt to open PrusaSlicer. If nothing opens, check that PrusaSlicer is installed.') + validationStatus + compatibilityStatus);
         return;
       }
-      await export3mf(namedExportMesh, `${exportName}.3MF`);
+      await export3mf(namedExportMesh, `${exportName}.3MF`, exportOptions);
       const cleanupStatus = customResult ? ` ${exportDetailStatus(customResult)}` : cleanupResult && cleanupResult.replacedTriangleCount > 0
         ? ` Cleaned ${cleanupResult.replacedIslandCount} color islands (${cleanupResult.replacedTriangleCount} triangles).`
         : cleanupColorIslands ? ' No small color islands found.' : '';
       setStatus((exportValidation.boundaryEdges || exportValidation.nonManifoldEdges
         ? `Exported 3MF, but validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.`
-        : 'Exported 3MF with face material colors and Prusa metadata.') + cleanupStatus);
+        : 'Exported 3MF with face material colors and Prusa metadata.') + cleanupStatus +
+        (projectExport ? ` Project template: ${selectedProjectTemplate?.name}.` : ' Printer-neutral export; current slicer presets are not included.'));
     } catch (error) {
       setStatus(controller?.signal.aborted ? 'Prusa handoff cancelled.' : error instanceof Error ? error.message : '3MF export failed.');
     } finally {
@@ -683,6 +708,12 @@ export default function App() {
 
   const handleResetSettings = useCallback(() => {
     pushUndo();
+    templateSequence.current++;
+    setTemplateLoading(false);
+    setTemplateError(null);
+    setProjectExport(false);
+    setProjectTemplateId('xl5');
+    setCustomProjectTemplate(null);
     importSequence.current++;
     imageImportSequence.current++;
     setImageLoading(false);
@@ -734,8 +765,11 @@ export default function App() {
     <main className="app-shell">
       <aside className="control-panel" inert={preparingExport || isExporting}>
         <header>
-          <p className="eyebrow">Client-side 3MF generator</p>
-          <h1>ColorMix Image Mapper</h1>
+          <h1 className="app-title">
+            <img src={new URL('../../icons/favicon.svg', import.meta.url).href} alt="" aria-hidden="true" />
+            <span>ColorMix Image Mapper</span>
+          </h1>
+          <p className="creator-credit">created by <a href="https://github.com/gzeus" target="_blank" rel="noopener noreferrer">Krystof K</a></p>
           <div className="header-actions">
             <button type="button" onClick={handleResetSettings} disabled={projectionEditing}>
               Reset settings
@@ -786,6 +820,10 @@ export default function App() {
         <Preview3D projectionEditing={projectionEditing} projectionFromView={projectionFromView} imageCanvas={processedCanvas} onBeginProjection={beginProjection} onApplyProjection={applyProjection} onCancelProjection={cancelProjection} mesh={mesh} customSettings={modelSource === 'custom' ? customSettings : undefined}
           imageAspect={imageAspectRatio} mapping={mapping} onBake={handleBake} onClearBaked={clearBakedTextures} bakedCount={bakedLayers.length} importedPainting={importedPainting} canBake={Boolean(!projectionEditing && processedCanvas && activeTexture && !(showingExportPreview && exportTarget === 'baked'))} activeTexture={activeTexture && !(showingExportPreview && exportTarget === 'baked')} onMappingChange={commitMapping} busy={imageLoading || isBuilding || modelLoading || preparingExport || isExporting} />
         <ExportPanel editingProjection={projectionEditing}
+          projectExport={projectExport} onProjectExportChange={setProjectExport}
+          projectTemplateId={projectTemplateId} onProjectTemplateIdChange={id => { templateSequence.current++; setTemplateLoading(false); setTemplateError(null); setProjectTemplateId(id); }}
+          projectTemplate={selectedProjectTemplate} onLoadProjectTemplate={loadProjectTemplate}
+          templateLoading={templateLoading} templateError={templateError}
           exportTarget={exportTarget} onExportTargetChange={setExportTarget} hasBakedTexture={bakedLayers.length > 0 || importedPainting} importedPainting={importedPainting}
           customModel={modelSource === 'custom'}
           customSettings={customExportSettings}

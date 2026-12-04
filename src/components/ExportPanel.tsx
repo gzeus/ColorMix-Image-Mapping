@@ -1,8 +1,17 @@
 import { useId, useState, type KeyboardEvent } from 'react';
 import type { CustomExportSettings } from '../lib/geometry/useCustomExport';
 import type { PrusaTarget } from '../lib/export/prusaImport';
+import { bundledProjectTemplates, type ProjectTemplate } from '../lib/export/prusaProjectTemplate';
 
 type Props = {
+  projectExport: boolean;
+  onProjectExportChange: (enabled: boolean) => void;
+  projectTemplateId: string;
+  onProjectTemplateIdChange: (id: string) => void;
+  projectTemplate: ProjectTemplate | null | undefined;
+  onLoadProjectTemplate: (file: File) => void;
+  templateLoading: boolean;
+  templateError: string | null;
   onOpenPrusa: (target: PrusaTarget) => void;
   showPrusaSlicer: boolean;
   prusaUpload: { target: PrusaTarget; progress: number | null } | null;
@@ -36,6 +45,8 @@ type Props = {
 };
 
 export function ExportPanel({
+  projectExport, onProjectExportChange, projectTemplateId, onProjectTemplateIdChange,
+  projectTemplate, onLoadProjectTemplate, templateLoading, templateError,
   onOpenPrusa, showPrusaSlicer, prusaUpload, prusaHandoff, onCancelPrusaUpload,
   customModel, editingProjection, importedPainting, exportTarget, onExportTargetChange, hasBakedTexture,
   customSettings,
@@ -81,9 +92,33 @@ export function ExportPanel({
         </div>
         <div className="export-summary" id={`${tabId}-export-panel`} role="tabpanel" aria-labelledby={`${tabId}-export-tab`} hidden={activeTab !== 'export'}>
           <strong>{triangleCount.toLocaleString()} triangles{showingExportPreview ? ' · export preview' : ''}</strong>
+          <p>{projectExport ? `PS3 project · ${projectTemplate?.name ?? 'Choose a printer template in Advanced'}` : 'Printer-neutral 3MF · no slicer presets'}</p>
           {paintLeafCount !== undefined && <p>{paintLeafCount.toLocaleString()} paint regions · original mesh</p>}
         </div>
         <div className="export-advanced" id={`${tabId}-advanced-panel`} role="tabpanel" aria-labelledby={`${tabId}-advanced-tab`} hidden={activeTab !== 'advanced'}>
+          <div className="project-export-settings">
+            <label className="field"><span>3MF export mode</span>
+              <select aria-label="3MF export mode" disabled={editingProjection || isExporting || preparingExport} value={projectExport ? 'ps3' : 'neutral'} onChange={e => onProjectExportChange(e.target.value === 'ps3')}>
+                <option value="neutral">Printer-neutral · PS2.9.7</option>
+                <option value="ps3">PrusaSlicer 3 · printer project</option>
+              </select>
+            </label>
+            {projectExport ? <>
+              <label className="field"><span>Printer template</span>
+                <select aria-label="Printer template" disabled={editingProjection || isExporting || preparingExport} value={projectTemplateId} onChange={e => onProjectTemplateIdChange(e.target.value)}>
+                  {Object.entries(bundledProjectTemplates).map(([id, template]) => <option key={id} value={id}>{template.name}</option>)}
+                  <option value="custom">Upload my PrusaSlicer project…</option>
+                </select>
+              </label>
+              {projectTemplateId === 'custom' && <label className="file-button">
+                <input aria-label="Upload printer project" type="file" accept=".3mf" disabled={editingProjection || isExporting || preparingExport || templateLoading} onChange={e => { const file = e.target.files?.[0]; if (file) onLoadProjectTemplate(file); e.target.value = ''; }} />
+                {templateLoading ? 'Reading project…' : projectTemplate ? 'Replace template…' : 'Choose 3MF project…'}
+              </label>}
+              {projectTemplate && <p className="helper-copy">{projectTemplate.name} · {projectTemplate.slots} filament slots<br />{projectTemplate.printer}</p>}
+              {templateError && <p className="warning" role="alert">{templateError}</p>}
+              <p className="helper-copy">Uses the selected template’s printer, print and filament presets. Your model replaces any existing models; painting and mixing recipes are mapped to its filament slots. Templates stay in this tab until reload.</p>
+            </> : <p className="helper-copy">Includes painting and ColorMix recipes without printer, print or filament presets. For PS3 ColorMix, select a printer project above.</p>}
+          </div>
           {customModel && <label className="field"><span>Export content</span><select aria-label="Export content" disabled={editingProjection || isExporting || preparingExport} value={exportTarget} onChange={e => onExportTargetChange(e.target.value as 'current' | 'baked')}>
             <option value="current">Export current preview</option>
             <option value="baked" disabled={!hasBakedTexture}>Export last baked texture</option>

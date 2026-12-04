@@ -35,6 +35,14 @@ export function readPaintTree(text: string, stateUsed?: (state: number) => void)
   return root;
 }
 
+// Reassign material states without changing subdivision topology or vertex order.
+export function remapPaintTree(text: string, remap: (state: number) => number): string {
+  const encode = (tree: PaintTree): string => tree.split
+    ? tree.children.map(encode).join('') + (tree.split | tree.side << 2).toString(16).toUpperCase()
+    : encodePrusaTriangleState(remap(tree.state));
+  return encode(readPaintTree(text));
+}
+
 // Shared by decoding and mirrored-instance conversion. Vertex order is significant.
 function childrenOf<T>(points: T[], split: number, side: number, midpoint: (a: T, b: T) => T): T[][] {
   const [a, b, c] = [points[side], points[(side + 1) % 3], points[(side + 2) % 3]];

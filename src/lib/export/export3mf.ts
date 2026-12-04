@@ -1,6 +1,8 @@
 import { encodePrusaTriangleState } from '../geometry/prusaPaint';
+import { remapPaintTree } from '../geometry/readPrusaPaint';
 import JSZip from 'jszip';
 import type { MeshData } from '../geometry/meshTypes';
+import type { ProjectTemplate, ProjectExportOptions } from './prusaProjectTemplate';
 
 const MODEL_CONTENT_TYPE = 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml';
 const START_PART_RELATIONSHIP = 'http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel';
@@ -82,9 +84,67 @@ function getColorMixPhysicalCount(mesh: MeshData): number | null {
   return Math.max(2, ...mesh.materials.flatMap((material) => material.components?.map((component) => component.extruder) ?? []));
 }
 
-function getMaxUsedMaterialCount(mesh: MeshData): number {
-  // Spreading a large mesh into Math.max exceeds the engine's argument limit.
-  return (mesh.paintPreview?.triangles ?? mesh.triangles).reduce((count, triangle) => Math.max(count, triangle.materialIndex + 1), 1);
+function prusaLayout(mesh: MeshData, template?: ProjectTemplate) {
+  const colorMixPhysicalCount = getColorMixPhysicalCount(mesh);
+  const usedMaterialCount = (mesh.paintPreview?.triangles ?? mesh.triangles).reduce((count, face) => Math.max(count, face.materialIndex + 1), 1);
+  const sourcePhysicalCount = mesh.extruderSetup?.physicalExtruders.length ?? colorMixPhysicalCount ?? Math.max(2, usedMaterialCount);
+  const physicalCount = template?.slots ?? sourcePhysicalCount;
+  if (physicalCount < sourcePhysicalCount) throw new Error(`This model needs ${sourcePhysicalCount} physical filaments, but ${template?.name} has ${physicalCount} slots. Choose a larger printer template or use fewer source filaments.`);
+  const idMap = new Map<number, number>();
+  if (mesh.extruderSetup && physicalCount !== sourcePhysicalCount) {
+    // Imported virtual IDs may be sparse. Keep existing IDs whenever they do
+    // not collide with the padded physical slots (including IDs near 255).
+    const spectrum = JSON.parse(mesh.extruderSetup.fullSpectrum) as { virtual_extruders: Array<{ id: number }> };
+    const reserved = new Set(spectrum.virtual_extruders.filter(e => e.id > physicalCount).map(e => e.id));
+    let next = physicalCount + 1;
+    for (const entry of spectrum.virtual_extruders) {
+      if (entry.id > physicalCount) continue;
+      while (reserved.has(next)) next++;
+      if (next > 255) throw new Error('No free PrusaSlicer extruder IDs remain after adding physical tool slots.');
+      idMap.set(entry.id, next);
+      reserved.add(next++);
+    }
+  } else if (!mesh.extruderSetup && colorMixPhysicalCount !== null && physicalCount !== sourcePhysicalCount) {
+    mesh.materials.slice(sourcePhysicalCount).forEach((_, offset) => idMap.set(sourcePhysicalCount + offset + 1, physicalCount + offset + 1));
+  }
+  return { colorMixPhysicalCount, sourcePhysicalCount, physicalCount, template, idMap };
+}
+
+function templateSlotColor(template: ProjectTemplate | undefined, index: number): string {
+  let value: unknown;
+  if (template?.format === 'legacy') value = template.config.match(/^; extruder_colour = ([^\r\n]*)/m)?.[1].split(';')[index];
+  else if (template?.format === 'native') {
+    const config = template.container.configuration as { project_settings?: { extruder_colour?: unknown[] } };
+    value = config.project_settings?.extruder_colour?.[index];
+  }
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : '#808080';
+}
+
+function prusaProjectConfig(mesh: MeshData, template: ProjectTemplate): string {
+  if (template.format !== 'legacy') throw new Error('Expected a legacy project template.');
+  const { physicalCount, sourcePhysicalCount } = prusaLayout(mesh, template);
+  const colors = Array.from({ length: physicalCount }, (_, index) =>
+    (index < sourcePhysicalCount ? mesh.extruderSetup?.physicalExtruders[index]?.hex ?? mesh.materials[index]?.hex ?? mesh.materials[mesh.materials.length - 1]?.hex ?? '#808080' : templateSlotColor(template, index)).toUpperCase());
+  // Project display colors are separate from the template's filament presets.
+  const line = `; extruder_colour = ${colors.join(';')}`;
+  return /^; extruder_colour = /m.test(template.config)
+    ? template.config.replace(/^; extruder_colour = [^\r\n]*/m, line)
+    : template.config + '\n' + line + '\n';
+}
+
+function prusaModelConfig(mesh: MeshData): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <object id="1" instances_count="1">
+    <metadata type="object" key="name" value="${escapeXml(mesh.name)}" />
+    <volume firstid="0" lastid="${mesh.triangles.length - 1}">
+      <metadata type="volume" key="name" value="${escapeXml(mesh.name)}" />
+      <metadata type="volume" key="volume_type" value="ModelPart" />
+      <metadata type="volume" key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1" />
+      <mesh edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0" />
+    </volume>
+  </object>
+</config>`;
 }
 
 function parseHexColor(hex: string): [number, number, number] {
@@ -105,16 +165,21 @@ function averageHexColor(left: string, right: string): string {
   return `#${leftRgb.map((channel, index) => Math.round((channel + rightRgb[index]) / 2).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 }
 
-function prusaFullSpectrumJson(mesh: MeshData): string {
-  if (mesh.extruderSetup) return mesh.extruderSetup.fullSpectrum;
-  const colorMixPhysicalCount = getColorMixPhysicalCount(mesh);
-  const physicalCount = colorMixPhysicalCount ?? Math.max(2, getMaxUsedMaterialCount(mesh));
+function prusaFullSpectrumJson(mesh: MeshData, template?: ProjectTemplate): string {
+  const { colorMixPhysicalCount, physicalCount, sourcePhysicalCount, idMap } = prusaLayout(mesh, template);
+  if (mesh.extruderSetup) {
+    if (physicalCount === sourcePhysicalCount) return mesh.extruderSetup.fullSpectrum;
+    const spectrum = JSON.parse(mesh.extruderSetup.fullSpectrum);
+    for (let id = sourcePhysicalCount + 1; id <= physicalCount; id++) spectrum.physical_extruders.push({ id, color: templateSlotColor(template, id - 1) });
+    spectrum.virtual_extruders = spectrum.virtual_extruders.map((entry: { id: number }) => ({ ...entry, id: idMap.get(entry.id) ?? entry.id }));
+    return JSON.stringify(spectrum, null, 4);
+  }
   const physicalExtruders = Array.from({ length: physicalCount }, (_, index) => ({
-    color: (mesh.materials[index]?.hex ?? mesh.materials[mesh.materials.length - 1]?.hex ?? '#FF8000').toUpperCase(),
+    color: (index < sourcePhysicalCount ? mesh.extruderSetup?.physicalExtruders[index]?.hex ?? mesh.materials[index]?.hex ?? mesh.materials[mesh.materials.length - 1]?.hex ?? '#808080' : templateSlotColor(template, index)).toUpperCase(),
     id: index + 1,
   }));
 
-  const virtualExtruders = colorMixPhysicalCount === null ? [] : mesh.materials.slice(physicalCount).map((material, offset) => {
+  const virtualExtruders = colorMixPhysicalCount === null ? [] : mesh.materials.slice(sourcePhysicalCount).map((material, offset) => {
     const paletteIndex = offset + physicalCount;
     return {
       color: material.hex.toUpperCase(),
@@ -140,7 +205,27 @@ function prusaFullSpectrumJson(mesh: MeshData): string {
   }, null, 4);
 }
 
-function modelXml(mesh: MeshData): string {
+function paintTexts(mesh: MeshData, template?: ProjectTemplate): string[] {
+  const { idMap } = prusaLayout(mesh, template);
+  const remappedPaint = new Map<string, string>();
+  return mesh.triangles.map((triangle) => {
+    const materialIndex = Math.max(0, Math.min(mesh.materials.length - 1, triangle.materialIndex));
+    const sourceId = mesh.materials[materialIndex]?.extruderId ?? materialIndex + 1;
+    let prusaState = triangle.prusaPaint ?? encodePrusaTriangleState(sourceId);
+    if (idMap.size) {
+      const cached = remappedPaint.get(prusaState);
+      if (cached !== undefined) prusaState = cached;
+      else {
+        const source = prusaState;
+        prusaState = remapPaintTree(source, state => idMap.get(state) ?? state);
+        if (remappedPaint.size < 10_000) remappedPaint.set(source, prusaState);
+      }
+    }
+    return prusaState;
+  });
+}
+
+function modelXml(mesh: MeshData, paint: string[], template?: ProjectTemplate): string {
   const vertices = [];
   for (let i = 0; i < mesh.vertices.length; i += 3) {
     const x = mesh.vertices[i];
@@ -148,19 +233,27 @@ function modelXml(mesh: MeshData): string {
     const z = mesh.vertices[i + 1];
     vertices.push(`<vertex x="${x.toFixed(5)}" y="${y.toFixed(5)}" z="${z.toFixed(5)}" />`);
   }
-  const triangles = mesh.triangles.map((triangle) => {
-    const materialIndex = Math.max(0, Math.min(mesh.materials.length - 1, triangle.materialIndex));
-    const prusaState = triangle.prusaPaint ?? encodePrusaTriangleState(mesh.materials[materialIndex]?.extruderId ?? materialIndex + 1);
-    return `<triangle v1="${triangle.a}" v2="${triangle.b}" v3="${triangle.c}" slic3rpe:mmu_segmentation="${prusaState}" />`;
-  }).join('');
-
+  const triangles = mesh.triangles.map((triangle, i) =>
+    `<triangle v1="${triangle.a}" v2="${triangle.b}" v3="${triangle.c}"${template?.format === 'native' ? '' : ` slic3rpe:mmu_segmentation="${paint[i]}"`} />`).join('');
+  let transform = `${BED_CENTER_X_MM.toFixed(5)} ${BED_CENTER_Y_MM.toFixed(5)} 0`;
+  if (template) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
+    for (let i = 0; i < mesh.vertices.length; i += 3) {
+      minX = Math.min(minX, mesh.vertices[i]); maxX = Math.max(maxX, mesh.vertices[i]);
+      minY = Math.min(minY, -mesh.vertices[i+2]); maxY = Math.max(maxY, -mesh.vertices[i+2]);
+      minZ = Math.min(minZ, mesh.vertices[i+1]);
+    }
+    const xs = template.bed.map(p => p[0]), ys = template.bed.map(p => p[1]);
+    transform = `${((Math.min(...xs)+Math.max(...xs)-minX-maxX)/2).toFixed(5)} ${((Math.min(...ys)+Math.max(...ys)-minY-maxY)/2).toFixed(5)} ${(-minZ).toFixed(5)}`;
+  }
+  const native = template?.format === 'native';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="${CORE_NAMESPACE}" xmlns:slic3rpe="${PRUSA_NAMESPACE}">
   <metadata name="slic3rpe:Version3mf">1</metadata>
   <metadata name="slic3rpe:MmPaintingVersion">2</metadata>
   <metadata name="Title">${escapeXml(mesh.name)}</metadata>
   <metadata name="Description">${escapeXml(mesh.name)}</metadata>
-  <metadata name="Application">ColorMix Image Mapper</metadata>
+  ${template?.format === 'legacy' ? '<!-- No Application tag: Version3mf selects PS3’s legacy loader, which reads the project settings and painting. -->\n  <metadata name="Designer">ColorMix Image Mapper</metadata>' : '<metadata name="Application">ColorMix Image Mapper</metadata>'}
   <resources>
     <object id="1" type="model" name="${escapeXml(mesh.name)}">
       <mesh>
@@ -168,9 +261,10 @@ function modelXml(mesh: MeshData): string {
         <triangles>${triangles}</triangles>
       </mesh>
     </object>
+    ${native ? `<object id="2" type="model" name="${escapeXml(mesh.name)}"><components><component objectid="1" /></components></object><object id="3" type="model" name="${escapeXml(mesh.name)}"><components><component objectid="2" /></components></object>` : ''}
   </resources>
   <build>
-    <item objectid="1" printable="1" transform="1 0 0 0 1 0 0 0 1 ${BED_CENTER_X_MM.toFixed(5)} ${BED_CENTER_Y_MM.toFixed(5)} 0" />
+    <item objectid="${native ? 3 : 1}" printable="1" transform="1 0 0 0 1 0 0 0 1 ${transform}" />
   </build>
 </model>`;
 }
@@ -258,21 +352,39 @@ function createThumbnailBlob(model: MeshData): Promise<Blob> {
   });
 }
 
-export async function create3mfBlob(mesh: MeshData): Promise<Blob> {
+export async function create3mfBlob(mesh: MeshData, options: ProjectExportOptions = {}): Promise<Blob> {
   const repairedMesh = repairMeshForExport(mesh);
+  if (!repairedMesh.triangles.length) throw new Error('The model has no valid triangles to export.');
   const thumbnailBlob = await createThumbnailBlob(repairedMesh);
   const zip = new JSZip();
   zip.file('[Content_Types].xml', contentTypesXml());
   zip.file('_rels/.rels', relsXml());
-  zip.file('3D/3dmodel.model', modelXml(repairedMesh));
+  const paint = paintTexts(repairedMesh, options.template);
+  zip.file('3D/3dmodel.model', modelXml(repairedMesh, paint, options.template));
   zip.file(THUMBNAIL_PATH, thumbnailBlob);
-  zip.file('Metadata/Prusa_Slicer_full_spectrum.json', prusaFullSpectrumJson(repairedMesh));
+  const spectrum = prusaFullSpectrumJson(repairedMesh, options.template);
+  zip.file('Metadata/Prusa_Slicer_full_spectrum.json', spectrum);
+  if (options.template?.format === 'legacy') {
+    zip.file('Metadata/Slic3r_PE.config', prusaProjectConfig(repairedMesh, options.template));
+    zip.file('Metadata/Slic3r_PE_model.config', prusaModelConfig(repairedMesh));
+  } else if (options.template?.format === 'native') {
+    const spectrumData = JSON.parse(spectrum);
+    const container = JSON.parse(JSON.stringify(options.template.container));
+    container.configuration.project_settings.extruder_colour = spectrumData.physical_extruders.map((e: { color: string }) => e.color);
+    container.virtual_extruders = spectrumData.virtual_extruders;
+    zip.file('Metadata/PrusaSlicer3_project.json', JSON.stringify({
+      project: { id: '', version: 1 },
+      objects: [{ id: 3, volumes: [{ id: 2, type: 'ModelPart', volume_settings: {} }], object_settings: { extruder: 0 } }],
+      config_containers: [container],
+    }));
+    zip.file('Metadata/Slic3r_facets_annotation.json', '[{"id":2,"mmSegmentationFacetsVersion":2,"mmSegmentationFacets":[' + paint.map((dividing, triangle) => JSON.stringify({ triangle, dividing })).join(',') + ']}]');
+  }
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   return new Blob([blob], { type: 'model/3mf' });
 }
 
-export async function export3mf(mesh: MeshData, fileName: string): Promise<void> {
-  const blob = await create3mfBlob(mesh);
+export async function export3mf(mesh: MeshData, fileName: string, options: ProjectExportOptions = {}): Promise<void> {
+  const blob = await create3mfBlob(mesh, options);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
