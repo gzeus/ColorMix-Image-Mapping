@@ -80,10 +80,31 @@ export function uploadPrusa3mf(blob: Blob, fileName: string, options: {
   });
 }
 
-// Called after an async upload, so the popup may be blocked; the handoff dialog
-// always keeps a clickable link as the reliable path.
-export function openPrusaDestination(target: PrusaTarget, url: string): void {
+// Browsers only allow window.open shortly after a click, and the export + upload
+// takes longer than that. Open the EasyPrint tab synchronously in the click
+// handler, show a placeholder, and navigate it once the upload returns a URL.
+export function preopenEasyPrintTab(): Window | null {
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) return null;
+  try {
+    tab.opener = null;
+    const doc = tab.document;
+    doc.title = 'Preparing EasyPrint…';
+    doc.body.style.cssText = 'margin:0;display:grid;place-items:center;min-height:100vh;background:#131e2c;color:#e7ecef;font:16px system-ui,sans-serif';
+    doc.body.textContent = 'Preparing your model for EasyPrint… This tab will continue automatically.';
+  } catch { /* placeholder is cosmetic */ }
+  return tab;
+}
+
+export function closePreopenedTab(tab: Window | null): void {
+  try { if (tab && !tab.closed) tab.close(); } catch { /* already gone */ }
+}
+
+// Navigates the pre-opened tab when there is one; otherwise falls back to a
+// regular open, which may be blocked. The handoff dialog always keeps a link.
+export function openPrusaDestination(target: PrusaTarget, url: string, tab: Window | null = null): void {
   if (target === 'easyprint') {
+    if (tab && !tab.closed) { tab.location.replace(url); return; }
     window.open(url, '_blank', 'noopener,noreferrer');
   } else {
     const link = document.createElement('a');

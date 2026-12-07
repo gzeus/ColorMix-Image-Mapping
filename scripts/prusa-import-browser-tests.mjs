@@ -113,8 +113,11 @@ try {
   await click('Cancel upload');
   await waitFor(`!document.querySelector('progress') && document.body.innerText.includes('Prusa handoff cancelled.')`);
   assert(await evaluate(`!document.querySelector('aside').inert && !document.querySelector('.prusa-dialog').open`),'Cancel unlocks app without opening destination');
+  await evaluate(`window.tabs=[];window.fakeTab=()=>{const t={closed:false,opener:window,document:document.implementation.createHTMLDocument(''),location:{replace:u=>window.opened.push(u)},close(){t.closed=true}};window.tabs.push(t);return t};window.open=u=>u==='about:blank'?window.fakeTab():null`);
   await evaluate(`window.uploadMode='error'`);await click('Open in EasyPrint');
   await waitFor(`document.body.innerText.includes('100 MB upload limit') && !document.querySelector('progress')`);
+  assert(await evaluate(`window.tabs.length===1 && window.tabs[0].closed && window.tabs[0].opener===null && window.tabs[0].document.body.textContent.includes('Preparing')`),'Pre-opened placeholder tab is detached and closed on error');
+  await evaluate(`window.open=()=>null`);
   await evaluate(`window.uploadMode='network'`);await click('Open in EasyPrint');
   await waitFor(`document.body.innerText.includes('Could not reach Prusa') && !document.querySelector('progress')`);
   await evaluate(`window.uploadMode='success'`);await click('Open in EasyPrint');
@@ -127,10 +130,10 @@ try {
   await mkdir('node_modules/.tmp',{recursive:true});
   const screenshot=await send('Page.captureScreenshot',{format:'png'});
   await writeFile('node_modules/.tmp/branded-export-bar.png',Buffer.from(screenshot.data,'base64'));
-  await evaluate(`window.open=url=>{window.opened.push(url);return null}`);
+  await evaluate(`window.tabs=[];window.open=u=>u==='about:blank'?window.fakeTab():(window.opened.push('direct:'+u),null)`);
   await click('Open in EasyPrint');
   await waitFor(`window.opened.length===1 && !document.querySelector('progress')`);
-  assert(await evaluate(`window.opened[0].startsWith('https://www.printables.com/slice')`),'Open completed upload in new tab');
+  assert(await evaluate(`window.opened[0].startsWith('https://www.printables.com/slice') && window.tabs.length===1 && !window.tabs[0].closed`),'Navigate pre-opened tab to completed upload');
   await click('Done');
   await click('Open in PrusaSlicer');
   await waitFor(`window.desktopLinks.length===1 && !document.querySelector('progress')`);

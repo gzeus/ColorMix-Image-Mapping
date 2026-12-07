@@ -15,7 +15,7 @@ import { makePaletteColor, type PaletteColor } from '../lib/colorUtils';
 import { create3mfBlob, export3mf } from '../lib/export/export3mf';
 import { bundledProjectTemplates, readProjectTemplate, type ProjectTemplate } from '../lib/export/prusaProjectTemplate';
 import { PrusaHandoffDialog } from './PrusaHandoffDialog';
-import { canOpenPrusaSlicer, openPrusaDestination, uploadPrusa3mf, type PrusaTarget } from '../lib/export/prusaImport';
+import { canOpenPrusaSlicer, closePreopenedTab, openPrusaDestination, preopenEasyPrintTab, uploadPrusa3mf, type PrusaTarget } from '../lib/export/prusaImport';
 import { cleanupSmallColorIslands } from '../lib/geometry/cleanupColorIslands';
 import { generateCylinder } from '../lib/geometry/generateCylinder';
 import { generateArc, generatePlane } from '../lib/geometry/generatePanel';
@@ -651,6 +651,8 @@ export default function App() {
     const exportOptions = projectExport && selectedProjectTemplate ? { template: selectedProjectTemplate } : {};
     const controller = destination === 'download' ? null : new AbortController();
     prusaController.current = controller;
+    // Must run before the first await, while the click still allows opening a tab.
+    let easyPrintTab = destination === 'easyprint' ? preopenEasyPrintTab() : null;
     setPrusaHandoff(null);
     if (destination !== 'download') setPrusaUpload({ target: destination, progress: null });
     setIsExporting(true);
@@ -676,7 +678,8 @@ export default function App() {
         controller.signal.throwIfAborted();
         const url = destination === 'easyprint' ? result.easyprint_url : result.prusaslicer_url;
         setPrusaHandoff({ target: destination, url });
-        openPrusaDestination(destination, url);
+        openPrusaDestination(destination, url, easyPrintTab);
+        easyPrintTab = null;
         const validationStatus = exportValidation.boundaryEdges || exportValidation.nonManifoldEdges
           ? ` Model validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.` : '';
         const compatibilityStatus = projectExport ? ` Project template: ${selectedProjectTemplate?.name}.` : ' Printer-neutral export; for PS3 ColorMix, choose a project template under Advanced.';
@@ -696,6 +699,7 @@ export default function App() {
     } catch (error) {
       setStatus(controller?.signal.aborted ? 'Prusa handoff cancelled.' : error instanceof Error ? error.message : '3MF export failed.');
     } finally {
+      closePreopenedTab(easyPrintTab);
       prusaController.current = null;
       setPrusaUpload(null);
       setIsExporting(false);
