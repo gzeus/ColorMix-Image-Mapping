@@ -80,16 +80,14 @@ export function uploadPrusa3mf(blob: Blob, fileName: string, options: {
   });
 }
 
-export function openPrusaDestination(target: PrusaTarget, url: string): boolean {
+// Called after an async upload, so the popup may be blocked; the handoff dialog
+// always keeps a clickable link as the reliable path.
+export function openPrusaDestination(target: PrusaTarget, url: string): void {
   if (target === 'easyprint') {
-    const tab = window.open('about:blank', '_blank');
-    if (!tab) return false;
-    tab.opener = null;
-    tab.location.replace(url);
+    window.open(url, '_blank', 'noopener,noreferrer');
   } else {
     const link = document.createElement('a');
     link.href = url;
     link.click();
   }
-  return true;
 }

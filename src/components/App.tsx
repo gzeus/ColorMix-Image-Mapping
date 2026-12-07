@@ -14,6 +14,7 @@ import { buildColorMixPalette, defaultColorMixFilaments } from '../lib/colorMix'
 import { makePaletteColor, type PaletteColor } from '../lib/colorUtils';
 import { create3mfBlob, export3mf } from '../lib/export/export3mf';
 import { bundledProjectTemplates, readProjectTemplate, type ProjectTemplate } from '../lib/export/prusaProjectTemplate';
+import { PrusaHandoffDialog } from './PrusaHandoffDialog';
 import { canOpenPrusaSlicer, openPrusaDestination, uploadPrusa3mf, type PrusaTarget } from '../lib/export/prusaImport';
 import { cleanupSmallColorIslands } from '../lib/geometry/cleanupColorIslands';
 import { generateCylinder } from '../lib/geometry/generateCylinder';
@@ -675,12 +676,12 @@ export default function App() {
         controller.signal.throwIfAborted();
         const url = destination === 'easyprint' ? result.easyprint_url : result.prusaslicer_url;
         setPrusaHandoff({ target: destination, url });
-        const opened = openPrusaDestination(destination, url);
+        openPrusaDestination(destination, url);
         const validationStatus = exportValidation.boundaryEdges || exportValidation.nonManifoldEdges
           ? ` Model validation found ${exportValidation.boundaryEdges} boundary and ${exportValidation.nonManifoldEdges} non-manifold edges.` : '';
         const compatibilityStatus = projectExport ? ` Project template: ${selectedProjectTemplate?.name}.` : ' Printer-neutral export; for PS3 ColorMix, choose a project template under Advanced.';
         setStatus((destination === 'easyprint'
-          ? opened ? '3MF sent to EasyPrint in a new tab.' : 'Upload complete. Use the link below to open EasyPrint; your browser blocked the new tab.'
+          ? '3MF sent to EasyPrint. If no new tab opened, use Continue to EasyPrint in the dialog.'
           : '3MF uploaded. Accept your browser’s prompt to open PrusaSlicer. If nothing opens, check that PrusaSlicer is installed.') + validationStatus + compatibilityStatus);
         return;
       }
@@ -857,10 +858,14 @@ export default function App() {
           onOpenPrusa={handleExport}
           showPrusaSlicer={canOpenPrusaSlicer()}
           prusaUpload={prusaUpload}
-          prusaHandoff={prusaHandoff}
-          onCancelPrusaUpload={cancelPrusaUpload}
         />
       </section>
+      <PrusaHandoffDialog
+        upload={prusaUpload}
+        handoff={prusaHandoff}
+        onCancel={cancelPrusaUpload}
+        onDismiss={() => setPrusaHandoff(null)}
+      />
     </main>
   );
 }

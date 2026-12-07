@@ -15,8 +15,6 @@ type Props = {
   onOpenPrusa: (target: PrusaTarget) => void;
   showPrusaSlicer: boolean;
   prusaUpload: { target: PrusaTarget; progress: number | null } | null;
-  prusaHandoff: { target: PrusaTarget; url: string } | null;
-  onCancelPrusaUpload: () => void;
   customModel?: boolean;
   editingProjection?: boolean;
   importedPainting?: boolean;
@@ -47,7 +45,7 @@ type Props = {
 export function ExportPanel({
   projectExport, onProjectExportChange, projectTemplateId, onProjectTemplateIdChange,
   projectTemplate, onLoadProjectTemplate, templateLoading, templateError,
-  onOpenPrusa, showPrusaSlicer, prusaUpload, prusaHandoff, onCancelPrusaUpload,
+  onOpenPrusa, showPrusaSlicer, prusaUpload,
   customModel, editingProjection, importedPainting, exportTarget, onExportTargetChange, hasBakedTexture,
   customSettings,
   onCustomSettingsChange,
@@ -157,19 +155,6 @@ export function ExportPanel({
           <p>{status}</p>
           {validationWarning ? <p className="warning">{validationWarning}</p> : null}
         </div>
-        {prusaUpload && <div className="prusa-upload">
-          <label>
-            <span>{prusaUpload.progress === null ? 'Preparing 3MF' : prusaUpload.progress === 100 ? 'Finishing upload' : `Uploading ${prusaUpload.progress}%`} for {prusaUpload.target === 'easyprint' ? 'EasyPrint' : 'PrusaSlicer'}…</span>
-            <progress aria-label="Prusa upload progress" max="100" value={prusaUpload.progress ?? undefined} />
-          </label>
-          <button type="button" onClick={onCancelPrusaUpload}>Cancel handoff</button>
-        </div>}
-        {prusaHandoff && <p className="prusa-handoff">
-          <a href={prusaHandoff.url} target={prusaHandoff.target === 'easyprint' ? '_blank' : undefined} rel="noopener noreferrer">
-            {prusaHandoff.target === 'easyprint' ? 'Continue to EasyPrint' : 'Open PrusaSlicer again'}
-          </a>
-          <span className="helper-copy">This handoff link expires 30 minutes after upload.</span>
-        </p>}
         <p className="helper-copy export-note">Slicer buttons upload your 3MF temporarily to Prusa. Export 3MF saves a local copy.</p>
       </div>
       <div className="export-actions">
